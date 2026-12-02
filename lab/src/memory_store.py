@@ -78,6 +78,27 @@ _PROFESSION_NOISE_CUES = (
     "nghề cũ",
 )
 
+_UNCERTAIN_CUES = (
+    "có lẽ",
+    "chắc là",
+    "hình như",
+    "có thể sẽ",
+    "đang tính",
+    "dự định",
+    "nghe nói",
+    "chưa chắc",
+    "khả năng là",
+    "biết đâu",
+)
+
+_STRONG_ASSERTION_CUES = (
+    "đính chính",
+    "chuyển sang",
+    "hiện tại",
+    "vẫn là",
+    "nhắc lại lần cuối",
+)
+
 
 def estimate_tokens(text: str) -> int:
     """Estimate token count deterministically from normalized text length."""
@@ -399,61 +420,57 @@ def _extract_pet(sentence: str) -> str | None:
     return None
 
 
-def extract_profile_updates(message: str) -> dict[str, str]:
-    """Convert raw user text into stable profile facts while ignoring questions and noise."""
+def _sentence_confidence(sentence: str) -> float:
+    """Estimate extraction confidence in [0.0, 1.0] for a declarative sentence."""
 
-    updates: dict[str, str] = {}
+    lower = normalize_text(sentence).casefold()
+    if any(cue in lower for cue in _UNCERTAIN_CUES):
+        return 0.45
+    if any(cue in lower for cue in _STRONG_ASSERTION_CUES):
+        return 0.95
+    return 0.90
+
+
+def extract_profile_updates_with_confidence(message: str) -> dict[str, tuple[str, float]]:
+    """Extract profile facts paired with a deterministic confidence score in [0.0, 1.0]."""
+
+    scored: dict[str, tuple[str, float]] = {}
     for sentence in split_sentences(message):
         if _is_question(sentence):
             continue
 
-        name = _extract_name(sentence)
-        if name:
-            updates["name"] = name
+        conf = _sentence_confidence(sentence)
 
-        location = _extract_location(sentence)
-        if location:
-            updates["location"] = location
-
-        profession = _extract_profession(sentence)
-        if profession:
-            updates["profession"] = profession
-
-        style = _extract_response_style(sentence)
-        if style:
-            if "response_style" in updates:
-                parts = [p.strip() for p in updates["response_style"].split(",")]
-                for item in [p.strip() for p in style.split(",")]:
+        def _put(key: str, value: str | None, merge_csv: bool = False) -> None:
+            if not value:
+                return
+            if merge_csv and key in scored:
+                prev_val, prev_conf = scored[key]
+                parts = [p.strip() for p in prev_val.split(",") if p.strip()]
+                for item in [p.strip() for p in value.split(",") if p.strip()]:
                     if item.casefold() not in {p.casefold() for p in parts}:
                         parts.append(item)
-                updates["response_style"] = ", ".join(parts)
+                scored[key] = (", ".join(parts), max(prev_conf, conf))
             else:
-                updates["response_style"] = style
+                scored[key] = (value, conf)
 
-        interests = _extract_interests(sentence)
-        if interests:
-            if "interests" in updates:
-                parts = [p.strip() for p in updates["interests"].split(",")]
-                for item in [p.strip() for p in interests.split(",")]:
-                    if item.casefold() not in {p.casefold() for p in parts}:
-                        parts.append(item)
-                updates["interests"] = ", ".join(parts)
-            else:
-                updates["interests"] = interests
+        _put("name", _extract_name(sentence))
+        _put("location", _extract_location(sentence))
+        _put("profession", _extract_profession(sentence))
+        _put("response_style", _extract_response_style(sentence), merge_csv=True)
+        _put("interests", _extract_interests(sentence), merge_csv=True)
+        _put("favorite_drink", _extract_favorite_drink(sentence))
+        _put("favorite_food", _extract_favorite_food(sentence))
+        _put("pet", _extract_pet(sentence))
 
-        drink = _extract_favorite_drink(sentence)
-        if drink:
-            updates["favorite_drink"] = drink
+    return scored
 
-        food = _extract_favorite_food(sentence)
-        if food:
-            updates["favorite_food"] = food
 
-        pet = _extract_pet(sentence)
-        if pet:
-            updates["pet"] = pet
+def extract_profile_updates(message: str, min_confidence: float = 0.0) -> dict[str, str]:
+    """Convert raw user text into stable profile facts while ignoring questions and noise."""
 
-    return updates
+    scored = extract_profile_updates_with_confidence(message)
+    return {key: value for key, (value, score) in scored.items() if score >= min_confidence}
 
 
 def _truncate_item(text: str, max_chars: int = 110) -> str:
@@ -575,3 +592,71 @@ class CompactMemoryManager:
         if not entry:
             return 0
         return int(entry["compactions"])
+
+
+@dataclass
+class MemoryDecayRecord:
+    """Tracks recency and reinforcement frequency for one profile field."""
+
+    last_seen_step: int
+    hits: int = 1
+
+
+@dataclass
+class MemoryDecayController:
+    """Bonus B2: deterministic time/step-based exponential decay with frequency reinforcement."""
+
+    half_life_steps: float = 10.0
+    min_weight: float = 0.25
+    records: dict[str, dict[str, MemoryDecayRecord]] = field(default_factory=dict)
+
+    def touch(self, user_id: str, fields: list[str] | set[str], step: int) -> None:
+        user_map = self.records.setdefault(user_id, {})
+        for key in fields:
+            if key in user_map:
+                user_map[key].last_seen_step = step
+                user_map[key].hits += 1
+            else:
+                user_map[key] = MemoryDecayRecord(last_seen_step=step, hits=1)
+
+    def weight(self, user_id: str, field_key: str, current_step: int) -> float:
+        rec = self.records.get(user_id, {}).get(field_key)
+        if not rec:
+            return 1.0
+        age = max(0, current_step - rec.last_seen_step)
+        base_decay = 0.5 ** (age / self.half_life_steps) if self.half_life_steps > 0 else 0.0
+        freq_boost = 1.0 + 0.1 * min(max(0, rec.hits - 1), 5)
+        return round(min(1.0, base_decay * freq_boost), 4)
+
+    def prune_profile(
+        self,
+        store: UserProfileStore,
+        user_id: str,
+        current_step: int,
+        protected_fields: set[str] | None = None,
+    ) -> list[str]:
+        """Prune decayed facts below `min_weight` from `User.md`, skipping protected fields."""
+
+        protected = protected_fields or set()
+        facts = store.read_facts(user_id)
+        if not facts:
+            return []
+
+        kept: dict[str, str] = {}
+        pruned: list[str] = []
+        for key, value in facts.items():
+            if key in protected or self.weight(user_id, key, current_step) >= self.min_weight:
+                kept[key] = value
+            else:
+                pruned.append(key)
+
+        if pruned:
+            lines = ["# User Profile", ""]
+            for key, label in PROFILE_FIELDS.items():
+                if key in kept:
+                    lines.append(f"- {label}: {kept[key]}")
+            store.write_text(user_id, "\n".join(lines) + "\n")
+            user_map = self.records.get(user_id, {})
+            for key in pruned:
+                user_map.pop(key, None)
+        return pruned

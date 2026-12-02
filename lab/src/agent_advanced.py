@@ -7,9 +7,10 @@ from config import LabConfig, load_config
 from memory_store import (
     PROFILE_FIELDS,
     CompactMemoryManager,
+    MemoryDecayController,
     UserProfileStore,
     estimate_tokens,
-    extract_profile_updates,
+    extract_profile_updates_with_confidence,
 )
 from model_provider import build_chat_model
 from vi_text import normalize_text
@@ -90,6 +91,8 @@ class AdvancedAgent:
         self.thread_tokens: dict[str, int] = {}
         self.thread_prompt_tokens: dict[str, int] = {}
         self._thread_scoped_keys: dict[str, set[str]] = {}
+        self.decay_controller = MemoryDecayController()
+        self._user_steps: dict[str, int] = {}
         self.langchain_agent = None
 
     def _scoped_thread_key(self, user_id: str, thread_id: str) -> str:
@@ -119,13 +122,36 @@ class AdvancedAgent:
             return 0
         return sum(self.compact_memory.compaction_count(key) for key in keys)
 
+    def apply_memory_decay(
+        self,
+        user_id: str,
+        current_step: int | None = None,
+        protected_fields: set[str] | None = None,
+    ) -> list[str]:
+        """Bonus B2: prune decayed facts below min_weight from User.md at a deterministic step."""
+
+        step = self._user_steps.get(user_id, 0) if current_step is None else current_step
+        return self.decay_controller.prune_profile(
+            self.profile_store,
+            user_id,
+            current_step=step,
+            protected_fields=protected_fields,
+        )
+
     def _reply_offline(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
         """Deterministic advanced path combining profile, summary, and recent messages."""
 
-        # 1-2. Extract stable profile facts and persist to User.md
-        updates = extract_profile_updates(message)
+        step = self._user_steps.get(user_id, 0) + 1
+        self._user_steps[user_id] = step
+
+        # 1-2. Extract stable profile facts with confidence filtering (Bonus B1) and persist to User.md
+        scored = extract_profile_updates_with_confidence(message)
+        threshold = self.config.confidence_threshold
+        updates = {key: value for key, (value, score) in scored.items() if score >= threshold}
+        filtered = {key: (value, score) for key, (value, score) in scored.items() if score < threshold}
         if updates:
             self.profile_store.upsert_facts(user_id, updates)
+            self.decay_controller.touch(user_id, list(updates.keys()), step)
 
         # 3. Append user message to compact memory (scoped by user_id + thread_id)
         scoped_key = self._scoped_thread_key(user_id, thread_id)
@@ -147,6 +173,7 @@ class AdvancedAgent:
             "response": response_text,
             "prompt_tokens": turn_prompt_tokens,
             "mode": "offline",
+            "filtered_low_confidence": filtered,
         }
 
     def _estimate_prompt_context_tokens(self, user_id: str, thread_id: str) -> int:

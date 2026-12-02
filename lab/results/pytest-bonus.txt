@@ -1,0 +1,13 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.11.7, pytest-9.0.3, pluggy-1.6.0 -- C:\msys64\ucrt64\bin\python.exe
+cachedir: .pytest_cache
+rootdir: D:\vinai-20k\K5-L3B-Track3-Day18-NguyenDuyManh-2A202603806-MemorySystems4Agent
+configfile: lab\config\pytest.ini
+plugins: anyio-4.12.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 2 items
+
+lab/tests/student/test_bonus.py::test_bonus_b1_confidence_threshold_before_after PASSED [ 50%]
+lab/tests/student/test_bonus.py::test_bonus_b2_controlled_memory_decay_recency_and_protection PASSED [100%]
+
+============================== 2 passed in 0.16s ==============================

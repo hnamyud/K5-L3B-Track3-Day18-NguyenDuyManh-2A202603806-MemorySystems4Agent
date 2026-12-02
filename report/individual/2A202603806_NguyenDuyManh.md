@@ -91,8 +91,9 @@ File `lab/tests/student/test_agents.py` gồm 4 test bắt buộc (`test_user_ma
 
 Kết quả từ các file log chạy thật:
 - `lab/results/pytest-core.txt`: `27 passed in 0.68s`
-- `lab/results/pytest-student.txt`: `6 passed in 0.38s`
-- Chạy gộp toàn bộ (`python lab/tools/test_lab.py -q`): `53 passed in 3.73s`
+- `lab/results/pytest-student.txt`: `8 passed in 0.54s` (6 test trong `test_agents.py` và 2 test bonus trong `test_bonus.py`)
+- `lab/results/pytest-bonus.txt`: `2 passed in 0.16s`
+- Chạy gộp toàn bộ (`python lab/tools/test_lab.py -q`): `55 passed in 3.01s`
 - Kiểm tra file khóa (`python lab/tools/check_frozen.py`): `FROZEN OK: 39/39 protected files match.`
 
 ### Hai lỗi thực tế đã tìm được và sửa
@@ -103,7 +104,11 @@ Lỗi thứ hai lộ ra ngay khi viết test ngoài dataset `test_cross_session_
 
 ## Bonus và tự đánh giá
 
-Bài nộp không thực hiện phần Bonus B1 đến B3 (`0/10`), tập trung hoàn thiện phần bắt buộc chạy offline (100/100).
+Bài nộp thực hiện hai phần bonus offline là B1 (confidence threshold) và B2 (memory decay có kiểm soát), không thực hiện B3 (live mode) để giữ toàn bộ quy trình kiểm chứng không phụ thuộc API key. Log chạy riêng cho phần bonus lưu tại `lab/results/pytest-bonus.txt` (`2 passed in 0.16s`), tái hiện bằng lệnh `python lab/tools/test_lab.py lab/tests/student/test_bonus.py -v`.
+
+Với B1 (confidence threshold), hàm `extract_profile_updates_with_confidence()` trong `lab/src/memory_store.py` gán điểm tin cậy cho từng câu khẳng định (`0.95` cho câu đính chính rõ ràng, `0.90` cho khẳng định thông thường, và `0.45` cho câu suy đoán chứa các dấu hiệu như `"có lẽ"`, `"đang tính"`, `"chưa chắc"`). `AdvancedAgent` lọc theo `config.confidence_threshold` (`0.7`) trước khi ghi vào `User.md` và trả về các ứng viên bị lọc trong `filtered_low_confidence`. Trong test đối chứng `test_bonus_b1_confidence_threshold_before_after`, khi đặt ngưỡng `0.0` (trước), các câu suy đoán như `"Có lẽ mình sẽ chuyển sang sống ở Nha Trang."` và `"Mình đang tính chuyển sang làm product manager."` ghi đè làm sai hồ sơ; khi bật ngưỡng `0.7` (sau), hai câu này bị chặn, hồ sơ giữ đúng `Huế` và `backend engineer`, còn câu đính chính chắc chắn (`0.95`) vẫn cập nhật sang `Đà Lạt`. Rủi ro của cơ chế này là có thể bỏ sót thông tin thật nếu người dùng có thói quen nói giảm nói tránh.
+
+Với B2 (memory decay có kiểm soát), `MemoryDecayController` trong `lab/src/memory_store.py` và `AdvancedAgent.apply_memory_decay()` theo dõi lượt cập nhật gần nhất (`last_seen_step`) cùng số lần lặp (`hits`) của từng trường hồ sơ, tính trọng số suy giảm xác định theo công thức `min(1.0, (0.5 ** (age / half_life_steps)) * (1.0 + 0.1 * min(hits - 1, 5)))`. Trong `test_bonus_b2_controlled_memory_decay_recency_and_protection` với `half_life_steps = 10.0`, `min_weight = 0.25` tại `current_step = 25`, trường `favorite_drink` không được nhắc lại từ lượt 1 rơi xuống dưới `0.25` và bị lược khỏi `User.md` (giảm dung lượng file), trong khi `location` được nhắc lại ở lượt 12 giữ trọng số trên ngưỡng nên vẫn được nhớ. Test cũng chạy đối chứng trường hợp không đặt `protected_fields`: khi đó cả trường ổn định như `name` cũng bị xóa sau thời gian dài không nhắc lại. Điều này cho thấy decay giúp chặn phình to hồ sơ và loại bỏ sở thích lỗi thời, nhưng cần danh sách trường được bảo vệ để tránh quên nhầm thông tin định danh còn đúng.
 
 | Mã | Tiêu chí | Tự chấm | Bằng chứng |
 |---|---|---:|---|
@@ -115,9 +120,13 @@ Bài nộp không thực hiện phần Bonus B1 đến B3 (`0/10`), tập trung 
 | C6 | Correction, lọc nhiễu, tách user | 10/10 | Ghi đè fact sạch, negative assertions pass cả autograder và off-dataset test |
 | C7 | Định nghĩa 6 chỉ số | 10/10 | `recall_points`, `heuristic_quality`, đủ 6 cột trong `benchmark.py` |
 | C8 | Giao thức benchmark thống nhất | 10/10 | Test `SpyAgent` pass, `TemporaryDirectory` cô lập, 2 lần chạy giống hệt nhau |
-| C9 | Test cá nhân | 5/5 | 4 test cốt lõi + 2 test ngoài dataset trong `lab/tests/student/test_agents.py`, `6 passed` |
-| C10 | Báo cáo và bằng chứng | 10/10 | Báo cáo đầy đủ + 3 file log thật trong `lab/results/` + `FROZEN OK` |
-| | Tổng bắt buộc | 100/100 | Bonus: 0/10 |
+| C9 | Test cá nhân | 5/5 | 4 test cốt lõi + 2 test ngoài dataset trong `lab/tests/student/test_agents.py`, pass đầy đủ |
+| C10 | Báo cáo và bằng chứng | 10/10 | Báo cáo đầy đủ + các file log thật trong `lab/results/` + `FROZEN OK` |
+| | Tổng bắt buộc | 100/100 | Đạt toàn bộ tiêu chí bắt buộc |
+| B1 | Confidence threshold có tác dụng | 3/3 | `extract_profile_updates_with_confidence`, test trước/sau `0.0` vs `0.7` trong `pytest-bonus.txt` |
+| B2 | Memory decay có kiểm soát | 3/3 | `MemoryDecayController`, `apply_memory_decay`, test xác định + phân tích rủi ro quên fact ổn định |
+| B3 | Live mode | 0/4 | Không thực hiện |
+| | Tổng bonus | 6/10 | Ghi riêng, không bù phần bắt buộc |
 
 ## AI, tài liệu tham khảo và khó khăn
 
