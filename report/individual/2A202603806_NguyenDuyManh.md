@@ -22,7 +22,7 @@ python lab/tools/test_lab.py -q
 
 ### Kiến trúc 3 lớp memory
 
-Mình tách bộ nhớ thành 3 lớp riêng cho từng mục đích sử dụng.
+Hệ thống tách bộ nhớ thành 3 lớp riêng cho từng mục đích sử dụng.
 
 Lớp thứ nhất là bộ nhớ ngắn hạn trong phiên (within-session). `BaselineAgent` (`lab/src/agent_baseline.py`) chỉ dùng lớp này thông qua `self.sessions`, lưu toàn bộ lịch sử tin nhắn theo `thread_id` trên RAM và không ghi file `User.md`.
 
@@ -97,13 +97,13 @@ Kết quả từ các file log chạy thật:
 
 ### Hai lỗi thực tế đã tìm được và sửa
 
-Lỗi thứ nhất xảy ra ở `conv-03` khi chạy benchmark lần đầu. Ban đầu `_split_clauses` trong `lab/src/memory_store.py` tách chuỗi bằng `\s+(?:chứ|nhưng|còn)\s+`, vô tình cắt đôi cụm `"không còn ở Đà Nẵng"` thành `"không"` và `"ở Đà Nẵng"`. Mệnh đề sau bị mất chữ `"không"` nên hàm trích xuất tưởng là câu khẳng định và ghi đè nơi ở từ `Huế` ngược về `Đà Nẵng`, kéo điểm Standard recall xuống `0.93`. Mình sửa regex tách chữ `"còn"` thành `(?<!không)(?<!chưa)\s+còn\s+` để giữ nguyên cụm phủ định. Sau khi sửa, Standard recall tăng lên `1.00` và 27/27 test autograder đều pass.
+Lỗi thứ nhất xảy ra ở `conv-03` khi chạy benchmark lần đầu. Ban đầu `_split_clauses` trong `lab/src/memory_store.py` tách chuỗi bằng `\s+(?:chứ|nhưng|còn)\s+`, vô tình cắt đôi cụm `"không còn ở Đà Nẵng"` thành `"không"` và `"ở Đà Nẵng"`. Mệnh đề sau bị mất chữ `"không"` nên hàm trích xuất tưởng là câu khẳng định và ghi đè nơi ở từ `Huế` ngược về `Đà Nẵng`, kéo điểm Standard recall xuống `0.93`. Cách sửa là đổi regex tách chữ `"còn"` thành `(?<!không)(?<!chưa)\s+còn\s+` để giữ nguyên cụm phủ định. Sau khi sửa, Standard recall tăng lên `1.00` và 27/27 test autograder đều pass.
 
-Lỗi thứ hai lộ ra ngay khi viết test ngoài dataset `test_cross_session_recall`. Câu `"Hiện tại mình đang sống ở Cần Thơ và làm data engineer."` không trích được `data engineer` vì `_extract_profession` chưa nhận mẫu `và\s+làm`. Mình bổ sung `và\s+làm` vào danh sách pattern của `_extract_profession`; chạy lại `pytest-student.txt` chuyển từ `1 failed, 5 passed` sang `6 passed in 0.38s`.
+Lỗi thứ hai lộ ra ngay khi viết test ngoài dataset `test_cross_session_recall`. Câu `"Hiện tại mình đang sống ở Cần Thơ và làm data engineer."` không trích được `data engineer` vì `_extract_profession` chưa nhận mẫu `và\s+làm`. Sau khi bổ sung `và\s+làm` vào danh sách pattern của `_extract_profession`, chạy lại `pytest-student.txt` chuyển từ `1 failed, 5 passed` sang `6 passed in 0.38s`.
 
 ## Bonus và tự đánh giá
 
-Mình không làm phần Bonus B1 đến B3 (`0/10`), tập trung hoàn thiện phần bắt buộc chạy offline (100/100).
+Bài nộp không thực hiện phần Bonus B1 đến B3 (`0/10`), tập trung hoàn thiện phần bắt buộc chạy offline (100/100).
 
 | Mã | Tiêu chí | Tự chấm | Bằng chứng |
 |---|---|---:|---|
@@ -121,8 +121,8 @@ Mình không làm phần Bonus B1 đến B3 (`0/10`), tập trung hoàn thiện 
 
 ## AI, tài liệu tham khảo và khó khăn
 
-Mình có dùng trợ lý AI (Antigravity / Gemini) trong quá trình làm bài để phân tích các yêu cầu trong rubric, rà soát regex xử lý câu đính chính tiếng Việt, gợi ý ca test ngoài dataset và biên tập lại câu chữ báo cáo cho gọn hơn. Toàn bộ code và số liệu đều được chạy kiểm chứng trực tiếp trên máy bằng `check_frozen.py`, `pytest` và chạy `benchmark.py` hai lần.
+Trong quá trình làm bài có sử dụng trợ lý AI (Antigravity / Gemini) để phân tích các yêu cầu trong rubric, rà soát regex xử lý câu đính chính tiếng Việt, gợi ý ca test ngoài dataset và biên tập câu chữ báo cáo cho gọn hơn. Toàn bộ code và số liệu đều được chạy kiểm chứng trực tiếp trên máy bằng `check_frozen.py`, `pytest` và chạy `benchmark.py` hai lần.
 
 Tài liệu tham khảo sử dụng trực tiếp từ repo đề bài: `docs/contracts.md`, `docs/CHECKPOINTS.md`, `docs/RUBRIC.md`, `docs/RULES.md`, `docs/student_guide.md` và `lab/src/vi_text.py`.
 
-Phần tốn thời gian nhất khi triển khai là xử lý các câu đính chính tiếng Việt có hai vế trái ngược nhau (như `"giờ ở Huế chứ không còn ở Đà Nẵng"`) và lọc nhiễu mà không viết luật cứng theo câu chữ dataset. Việc lưu `User.md` theo dạng key-value bám `PROFILE_FIELDS` kết hợp tách mệnh đề có kiểm tra phủ định giúp ghi đè sạch fact cũ khi người dùng cập nhật thông tin. Với `summarize_messages`, mình chọn giữ ưu tiên các câu chứa fact ổn định trước các câu bối cảnh dài để vừa giữ được thông tin đầu thread sau nhiều lần nén, vừa giảm đáng kể lượng prompt token khi hội thoại kéo dài.
+Phần tốn thời gian nhất khi triển khai là xử lý các câu đính chính tiếng Việt có hai vế trái ngược nhau (như `"giờ ở Huế chứ không còn ở Đà Nẵng"`) và lọc nhiễu mà không viết luật cứng theo câu chữ dataset. Việc lưu `User.md` theo dạng key-value bám `PROFILE_FIELDS` kết hợp tách mệnh đề có kiểm tra phủ định giúp ghi đè sạch fact cũ khi người dùng cập nhật thông tin. Với `summarize_messages`, thiết kế ưu tiên giữ các câu chứa fact ổn định trước các câu bối cảnh dài để vừa giữ được thông tin đầu thread sau nhiều lần nén, vừa giảm đáng kể lượng prompt token khi hội thoại kéo dài.
