@@ -280,7 +280,7 @@ def _extract_profession(sentence: str) -> str | None:
 
         patterns = [
             r"(?:giờ\s+)?chuyển\s+sang\s+(?:làm\s+)?(?!sống\b|ở\b|nhà\b|thành\s+phố\b)([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s/+-]{1,40}?)(?=\s*(?:[,.;!?]|\bcho\b|\btại\b|\bở\b|\bvì\b|\bnữa\b|\bnhé\b|$))",
-            r"(?:đang\s+làm|vẫn\s+làm|mình\s+làm)\s+([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s/+-]{1,40}?)(?=\s*(?:[,.;!?]|\bcho\b|\btại\b|\bở\b|\bvì\b|\bnữa\b|\bnhé\b|\bchứ\b|$))",
+            r"(?:đang\s+làm|vẫn\s+làm|mình\s+làm|và\s+làm)\s+([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s/+-]{1,40}?)(?=\s*(?:[,.;!?]|\bcho\b|\btại\b|\bở\b|\bvì\b|\bnữa\b|\bnhé\b|\bchứ\b|$))",
             r"nghề(?:\s+nghiệp)?(?:\s+hiện\s+tại)?(?:\s+của\s+mình)?\s*(?:vẫn\s+là|là|thì\s+vẫn\s+là)\s+([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s/+-]{1,40}?)(?=\s*(?:[,.;!?]|\bcho\b|\btại\b|\bở\b|\bvì\b|\bnữa\b|\bkhông\s+đổi\b|$))",
             r"\bnghề\s+(?!của\b|nghiệp\b|hiện\b|cũ\b|mới\b)([A-Za-zÀ-ỹ0-9][A-Za-zÀ-ỹ0-9\s/+-]{1,40}?)(?=\s*(?:[,.;!?]|\bnơi\b|\bvà\b|$))",
         ]
