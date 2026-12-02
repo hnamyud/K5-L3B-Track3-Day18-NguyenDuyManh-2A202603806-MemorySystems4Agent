@@ -212,7 +212,11 @@ def _is_question(sentence: str) -> bool:
 
 
 def _split_clauses(sentence: str) -> list[str]:
-    parts = re.split(r"[,;]+|\s+(?:chứ|nhưng|còn)\s+", sentence, flags=re.IGNORECASE)
+    parts = re.split(
+        r"[,;]+|\s+(?:chứ|nhưng)\s+|(?<!không)(?<!chưa)\s+còn\s+",
+        sentence,
+        flags=re.IGNORECASE,
+    )
     return [normalize_text(p) for p in parts if normalize_text(p)]
 
 
