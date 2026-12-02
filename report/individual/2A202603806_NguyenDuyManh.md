@@ -1,13 +1,14 @@
-# Báo cáo cá nhân — Day18 Track3: Memory Systems for AI Agent
+# Báo cáo cá nhân Day18 Track3: Memory Systems for AI Agent
 
 ## Thông tin và cách tái hiện
 
-- **Họ và tên:** Nguyễn Duy Mạnh
-- **MSSV:** `2A202603806`
-- **Link repo:** `https://github.com/hnamyud/K5-L3B-Track3-Day18-NguyenDuyManh-2A202603806-MemorySystems4Agent`
-- **Commit code đã chạy kiểm chứng:** `52cbc64` (CP1–CP4) và commit CP5 cập nhật test cá nhân, log và báo cáo này.
-- **Môi trường thực tế:** Windows, PowerShell, `Python 3.11.7`, `pytest 9.0.3`.
-- **Lệnh kiểm tra và tái hiện kết quả từ root repo:**
+Họ và tên: Nguyễn Duy Mạnh  
+MSSV: `2A202603806`  
+Link repo: `https://github.com/hnamyud/K5-L3B-Track3-Day18-NguyenDuyManh-2A202603806-MemorySystems4Agent`  
+Commit code đã chạy kiểm chứng: `52cbc64` (CP1 đến CP4) và `111b3b1` (CP5: test cá nhân, log và báo cáo).  
+Môi trường chạy thực tế: Windows, PowerShell, `Python 3.11.7`, `pytest 9.0.3`.
+
+Từ thư mục gốc của repo, có thể chạy lại toàn bộ kiểm tra và benchmark bằng các lệnh sau:
 
 ```powershell
 python lab/tools/check_frozen.py
@@ -17,33 +18,29 @@ python lab/src/benchmark.py 2>&1 | Set-Content -Encoding utf8 lab/results/benchm
 python lab/tools/test_lab.py -q
 ```
 
----
+## Thiết kế CP1 đến CP3
 
-## Thiết kế CP1–CP3
+### Kiến trúc 3 lớp memory
 
-### 1. Kiến trúc 3 lớp memory
-Hệ thống tách rõ 3 lớp nhớ với vai trò độc lập thay vì gộp chung trong RAM:
-1. **Short-term / Within-session memory:** Lưu trực tiếp các tin nhắn gần nhất trong từng `thread_id`.
-   - `BaselineAgent` (`lab/src/agent_baseline.py`) chỉ dùng lớp này (`self.sessions`), giữ nguyên toàn bộ lịch sử thread và không tạo file `User.md`.
-2. **Persistent profile memory (`User.md`):** Triển khai ở `UserProfileStore` (`lab/src/memory_store.py`), lưu các fact ổn định của từng user xuống đĩa theo cấu trúc Markdown dựa trên `PROFILE_FIELDS` (`Tên`, `Nơi ở hiện tại`, `Nghề nghiệp hiện tại`, `Style trả lời mong muốn`, `Mối quan tâm kỹ thuật`, `Đồ uống yêu thích`, `Món ăn yêu thích`, `Thú cưng`).
-   - Helper `read_facts()` và `upsert_facts()` giúp ghi đè trực tiếp các trường thay đổi (như nơi ở, nghề nghiệp) để không giữ lại giá trị cũ gây mâu thuẫn.
-3. **Compact memory:** Triển khai ở `CompactMemoryManager` và `summarize_messages()` (`lab/src/memory_store.py`). Khi tổng token (`summary + messages`) vượt `threshold_tokens` và số tin nhắn lớn hơn `keep_messages`, manager giữ nguyên vẹn `keep_messages` tin nhắn gần nhất, nén phần tin nhắn cũ kết hợp kế thừa `summary` trước đó (ưu tiên giữ các câu chứa fact ổn định để tránh mất thông tin sớm sau nhiều lần nén) và tăng `compactions` riêng cho đúng thread.
+Mình tách bộ nhớ thành 3 lớp riêng cho từng mục đích sử dụng.
 
-### 2. Estimator, trích xuất fact và cô lập bảo mật
-- **Estimator dùng chung:** `estimate_tokens(text)` (`lab/src/memory_store.py`) trả `0` cho chuỗi rỗng/khoảng trắng và `max(1, ceil(len(text.strip()) / 4))` cho chuỗi có nội dung, dùng nhất quán ở cả `BaselineAgent`, `AdvancedAgent` và `CompactMemoryManager`.
-- **Trích xuất fact, correction và lọc nhiễu:** `extract_profile_updates(message)` dùng `normalize_text`, `split_sentences`, `find_known_locations` từ `vi_text.py`:
-  - Bỏ qua câu hỏi (`_is_question`).
-  - Tách mệnh đề (`_split_clauses`) để tách vế phủ định khỏi vế khẳng định (ví dụ `"không còn ở Đà Nẵng, giờ chuyển sang sống ở Huế"` chỉ giữ `"Huế"`).
-  - Bỏ qua các mẫu nhiễu như địa điểm đi họp/công tác (`"chỉ là nơi đi họp"`, `"bay ra"`), câu đùa (`"chỉ là câu đùa"`), và cảnh báo ví dụ cũ (`"ví dụ cũ"`, `"đừng lấy"`).
-- **Bảo vệ đường dẫn và tách user/thread:**
-  - `_sanitize_user_id()` và `UserProfileStore.path_for()` chặn các chuỗi chứa `..`, `/`, `\`, `:`, ký tự null bằng `ValueError`, đồng thời kiểm tra `candidate.resolve().is_relative_to(root_dir.resolve())` để ngăn path traversal.
-  - `AdvancedAgent` dùng khóa `user_id::thread_id` (`_scoped_thread_key`) trong `CompactMemoryManager` để hai user không bao giờ dùng chung lịch sử hay summary ngay cả khi trùng `thread_id`.
+Lớp thứ nhất là bộ nhớ ngắn hạn trong phiên (within-session). `BaselineAgent` (`lab/src/agent_baseline.py`) chỉ dùng lớp này thông qua `self.sessions`, lưu toàn bộ lịch sử tin nhắn theo `thread_id` trên RAM và không ghi file `User.md`.
 
----
+Lớp thứ hai là hồ sơ bền vững trên đĩa (`User.md`), cài đặt ở `UserProfileStore` (`lab/src/memory_store.py`). Mỗi user có một file riêng lưu các fact ổn định theo 8 trường gợi ý trong `PROFILE_FIELDS` (`Tên`, `Nơi ở hiện tại`, `Nghề nghiệp hiện tại`, `Style trả lời mong muốn`, `Mối quan tâm kỹ thuật`, `Đồ uống yêu thích`, `Món ăn yêu thích`, `Thú cưng`). Hai hàm `read_facts()` và `upsert_facts()` đọc rồi ghi đè trực tiếp các trường bị thay đổi như nơi ở hay nghề nghiệp, tránh giữ song song cả dữ liệu cũ lẫn mới trong hồ sơ.
+
+Lớp thứ ba là compact memory, cài đặt ở `CompactMemoryManager` và `summarize_messages()` (`lab/src/memory_store.py`). Khi tổng số token ước lượng của `summary` cộng với danh sách `messages` vượt `threshold_tokens` và số tin nhắn lớn hơn `keep_messages`, manager giữ nguyên `keep_messages` tin nhắn gần nhất. Phần lịch sử cũ được gộp cùng `summary` trước đó để nén lại, trong đó các câu chứa fact ổn định được ưu tiên giữ trước để không bị trôi sau nhiều lần nén, còn biến đếm `compactions` chỉ tăng cho đúng thread vừa nén.
+
+### Estimator, trích xuất fact và bảo vệ đường dẫn
+
+Hàm `estimate_tokens(text)` trong `lab/src/memory_store.py` được dùng chung ở `BaselineAgent`, `AdvancedAgent` và `CompactMemoryManager`. Chuỗi rỗng hoặc chỉ có khoảng trắng trả về `0`, chuỗi có nội dung trả về `max(1, ceil(len(text.strip()) / 4))`.
+
+Ở phần trích xuất, `extract_profile_updates(message)` dùng sẵn `normalize_text`, `split_sentences` và `find_known_locations` từ `vi_text.py`. Hàm bỏ qua câu hỏi qua `_is_question()`, tách câu thành các mệnh đề nhỏ qua `_split_clauses()` để phân biệt vế phủ định với vế khẳng định (ví dụ với câu `"không còn ở Đà Nẵng, giờ chuyển sang sống ở Huế"`, hệ thống bỏ vế phủ định và chỉ lấy `"Huế"`). Các mẫu nhiễu như địa điểm đi họp (`"chỉ là nơi đi họp"`, `"bay ra"`), câu đùa (`"chỉ là câu đùa"`) hay cảnh báo ví dụ cũ (`"ví dụ cũ"`, `"đừng lấy"`) cũng bị lọc trước khi ghi vào hồ sơ.
+
+Về cô lập dữ liệu và an toàn đường dẫn, `_sanitize_user_id()` cùng `UserProfileStore.path_for()` ném `ValueError` nếu `user_id` chứa `..`, `/`, `\`, `:` hoặc ký tự null, đồng thời đối chiếu `candidate.resolve().is_relative_to(root_dir.resolve())` để chặn path traversal. Trong `AdvancedAgent`, mỗi thread được gắn thêm tiền tố user theo dạng `user_id::thread_id` (`_scoped_thread_key`) trước khi đưa vào `CompactMemoryManager`, nên hai user khác nhau sẽ không bị lẫn lịch sử hay summary dù dùng chung tên `thread_id`.
 
 ## Hai bảng benchmark CP4
 
-Kết quả chạy thật từ `python lab/src/benchmark.py` (lưu tại `lab/results/benchmark.txt`):
+Hai bảng dưới đây lấy trực tiếp từ kết quả chạy `python lab/src/benchmark.py` (lưu tại `lab/results/benchmark.txt`).
 
 ### Standard Benchmark (10 conversations, 101 turns, 14 recall questions)
 
@@ -60,54 +57,53 @@ Kết quả chạy thật từ `python lab/src/benchmark.py` (lưu tại `lab/re
 | Advanced | 2747 | 8115 | 1.00 | 5.00 | 328 | 7 |
 
 ### Giao thức đo và công thức chỉ số
-- **Chuẩn hóa recall (`recall_points` trong `lab/src/benchmark.py`):** Chuẩn hóa Unicode `NFC` + `casefold()` cho cả câu trả lời và `expected_contains`. Đủ mọi chuỗi kỳ vọng = `1.0`, khớp một phần = `0.5`, không khớp hoặc danh sách kỳ vọng rỗng = `0.0`. Agent không bao giờ được nhận `expected_contains`.
-- **Công thức `heuristic_quality` (thang `0.0–5.0`):**
-  - Câu trả lời rỗng: `0.0`.
-  - Độ phủ fact: `3.5 * recall_points(answer, expected)` (`0.0` đến `3.5`).
-  - Độ súc tích: `1.0` nếu `12 <= len(answer) <= 350`, ngược lại `0.5`.
-  - Hoàn chỉnh câu: `0.5` nếu kết thúc bằng `.`, `!`, `?`, ngược lại `0.25`.
-  - Tổng được chặn trong `[0.0, 5.0]` và làm tròn 2 chữ số thập phân.
-- **Phạm vi cộng chỉ số & state sạch:** Sau mỗi conversation, các câu `recall_questions` được hỏi ngay lập tức trên từng `thread_id` mới hoàn toàn (`conv-recall-<idx>-<q>`). Tổng `Agent tokens only`, `Prompt tokens processed` và `Compactions` cộng trên toàn bộ training thread lẫn recall thread. Mỗi suite chạy trong `tempfile.TemporaryDirectory` riêng (`dataclasses.replace(config, state_dir=...)`) nên không dùng lại hồ sơ cũ.
-- **Đối chiếu 2 lần chạy:** Chạy `python lab/src/benchmark.py` hai lần độc lập cho kết quả giống hệt nhau ở mọi cột.
 
----
+Hàm `recall_points` trong `lab/src/benchmark.py` chuẩn hóa cả câu trả lời và danh sách `expected_contains` về Unicode `NFC` rồi `casefold()`. Câu trả lời chứa đủ mọi chuỗi kỳ vọng nhận `1.0`, khớp một phần nhận `0.5`, không khớp hoặc danh sách kỳ vọng rỗng nhận `0.0`. Danh sách `expected_contains` chỉ đi vào bước chấm điểm, không truyền vào agent.
+
+Hàm `heuristic_quality` chấm trên thang `0.0` đến `5.0`:
+- Câu trả lời rỗng nhận `0.0`.
+- Độ phủ fact tính bằng `3.5 * recall_points(answer, expected)` (từ `0.0` đến `3.5`).
+- Độ dài câu trả lời nhận `1.0` nếu nằm trong đoạn `12 <= len(answer) <= 350`, ngược lại nhận `0.5`.
+- Dấu kết câu nhận `0.5` nếu kết thúc bằng `.`, `!`, `?`, ngược lại nhận `0.25`.
+- Tổng điểm được chặn trong `[0.0, 5.0]` và làm tròn 2 chữ số thập phân.
+
+Trong mỗi suite, các câu `recall_questions` được hỏi ngay sau khi chạy xong toàn bộ `turns` của từng conversation, mỗi câu dùng một `thread_id` mới hoàn toàn (`conv-recall-<idx>-<q>`). Các chỉ số `Agent tokens only`, `Prompt tokens processed` và `Compactions` cộng gộp trên cả training thread lẫn recall thread. Mỗi suite chạy trong một `tempfile.TemporaryDirectory` riêng qua `dataclasses.replace(config, state_dir=...)` để trạng thái luôn sạch. Khi chạy `python lab/src/benchmark.py` hai lần độc lập, số liệu ở tất cả các cột đều trùng khớp 100%.
 
 ## Phân tích và test CP5
 
-### 1. Phân tích kết quả & Trade-off
-- **Recall qua phiên và qua instance mới:** `BaselineAgent` đạt `0.00` recall chéo phiên ở cả 2 suite vì bộ nhớ chỉ nằm theo thread trên RAM. `AdvancedAgent` đọc lại `User.md` từ đĩa nên nhớ đúng `1.00` ở cả Standard và Stress, kể cả khi khởi tạo lại instance mới.
-- **Sự khác biệt giữa `Agent tokens only` và `Prompt tokens processed`:** `Agent tokens only` chỉ cộng mỗi lượt `user + assistant` đúng một lần (xấp xỉ `3,074–3,308` ở Standard và `2,734–2,747` ở Stress). Ngược lại, `Prompt tokens processed` cộng toàn bộ ngữ cảnh phải nạp lại ở từng lượt nên tăng theo hàm bậc hai với chiều dài hội thoại nếu không nén.
-- **Vì sao Advanced tốn prompt tokens hơn ở hội thoại ngắn (Standard)?** Trong Standard, mỗi conversation chỉ có 10 lượt ngắn nên chưa vượt ngưỡng `600` tokens (`Compactions = 0`). `AdvancedAgent` vẫn phải nạp thêm nội dung `User.md` (`493 bytes`) vào mọi lượt, khiến `Prompt tokens processed` tăng từ `14,901` (Baseline) lên `23,151` (+55.4%). Đây là chi phí cố định (overhead) của persistent profile khi hội thoại ngắn.
-- **Compact memory phát huy tác dụng ở hội thoại dài (Stress):** Khi 16 lượt dài liên tiếp vượt ngưỡng, `AdvancedAgent` kích hoạt **7 lần compact**, giữ chỉ `keep_messages = 4` tin nhắn gần nhất cộng `summary` gọn, giúp `Prompt tokens processed` giảm từ `22,309` xuống `8,115` (**giảm 63.6%**) mà vẫn giữ `Cross-session recall = 1.00`.
-- **Memory growth, rủi ro giữ sai fact và giới hạn offline:**
-  - File `User.md` tăng `493 bytes` (Standard) và `328 bytes` (Stress). Nếu không kiểm soát hoặc lưu dạng append-only, file hồ sơ sẽ phình to theo thời gian và đội chi phí prompt ở mọi phiên sau.
-  - Rủi ro lớn nhất của extraction theo heuristic/regex là gặp cách diễn đạt mới ngoài mẫu, hoặc ngược lại ghi nhầm thông tin tạm thời thành fact ổn định. Ngoài ra, summary khi nén mạnh sẽ bỏ bớt chi tiết nhỏ (ví dụ số liệu cụ thể của tin tức) để ưu tiên fact cốt lõi.
-  - Phép đo offline chỉ kiểm chứng cơ chế bộ nhớ xác định: `estimate_tokens` không phải hóa đơn API thật, `recall_points` so khớp chuỗi con chưa tự phát hiện mâu thuẫn ngữ nghĩa (nên cần test phủ định), và `heuristic_quality` không thay thế được đánh giá chất lượng ngôn ngữ của LLM thật.
+### Phân tích kết quả và trade-off
 
-### 2. Test cá nhân và bằng chứng kiểm chứng
-- File `lab/tests/student/test_agents.py` gồm **4 test cốt lõi** (`test_user_markdown_read_write_edit`, `test_compact_trigger`, `test_cross_session_recall`, `test_compact_reduces_prompt_load_on_long_thread`) dùng `tmp_path` cô lập và **2 test ngoài dataset**:
-  - `test_off_dataset_correction_and_noise_isolation`: kiểm tra tên, địa danh, nghề mới hoàn toàn ngoài dataset (`Trần Minh Huy`, `Cần Thơ -> Đà Lạt`, `data analyst -> data engineer`, nhiễu `Singapore` và `scrum master`) kèm assertion phủ định và tách biệt user `user_x` / `user_y`.
-  - `test_path_traversal_rejected_and_unicode_nfd_recall`: kiểm tra chặn `../escape`, `..\\escape`, `C:/Windows/win.ini` và chuẩn hóa Unicode NFD trong `recall_points`.
-- **Log chạy thật:**
-  - `lab/results/pytest-core.txt`: `27 passed in 0.68s`
-  - `lab/results/pytest-student.txt`: `6 passed in 0.38s`
-  - Tổng bộ test (`python lab/tools/test_lab.py -q`): `53 passed in 3.73s`
-  - Kiểm tra file khóa (`python lab/tools/check_frozen.py`): `FROZEN OK: 39/39 protected files match.`
+`BaselineAgent` đạt `0.00` điểm recall chéo phiên ở cả hai suite vì toàn bộ lịch sử chỉ giữ trên RAM theo từng thread. `AdvancedAgent` đọc lại `User.md` từ đĩa nên đạt `1.00` ở cả Standard lẫn Stress, kể cả khi khởi tạo một instance hoàn toàn mới từ cùng `state_dir`.
 
-### 3. Lỗi thực tế đã phát hiện, cách sửa và kiểm chứng lại
-1. **Lỗi tách mệnh đề làm hỏng phủ định ở `conv-03`:** Ban đầu `_split_clauses` trong `lab/src/memory_store.py` tách chuỗi theo `\s+(?:chứ|nhưng|còn)\s+`, vô tình cắt đôi cụm `"không còn ở Đà Nẵng"` thành `"không"` và `"ở Đà Nẵng"`. Mệnh đề sau mất chữ `"không"` nên ghi đè ngược nơi ở từ `Huế` về lại `Đà Nẵng`, khiến Standard recall chỉ đạt `0.93`.
-   - **Cách sửa:** Đổi regex tách từ `"còn"` thành `(?<!không)(?<!chưa)\s+còn\s+` để không cắt cụm phủ định.
-   - **Kiểm chứng lại:** Standard recall tăng từ `0.93` lên `1.00`, toàn bộ `27/27` core tests pass.
-2. **Lỗi bỏ sót mẫu nghề nghiệp ở test ngoài dataset (`test_cross_session_recall`):** Câu `"Hiện tại mình đang sống ở Cần Thơ và làm data engineer."` ban đầu không trích xuất được `data engineer` vì `_extract_profession` chưa có mẫu `và\s+làm`.
-   - **Cách sửa:** Bổ sung `và\s+làm` vào nhóm pattern trong `_extract_profession`.
-   - **Kiểm chứng lại:** `pytest-student.txt` chuyển từ `1 failed, 5 passed` lên `6 passed in 0.38s`.
+Hai cột token phản ánh hai góc nhìn khác nhau. `Agent tokens only` chỉ tính nội dung `user + assistant` của mỗi lượt đúng một lần, nên hai agent xấp xỉ nhau (`3308` so với `3074` ở Standard; `2734` so với `2747` ở Stress). Trong khi đó, `Prompt tokens processed` cộng toàn bộ ngữ cảnh phải nạp lại ở mỗi lượt, nên sẽ tăng rất nhanh theo độ dài hội thoại nếu lịch sử không được nén.
 
----
+Ở bộ Standard, mỗi conversation chỉ dài 10 lượt ngắn nên chưa chạm ngưỡng `600` tokens (`Compactions = 0`). Vì `AdvancedAgent` phải nạp thêm `User.md` (`493 bytes`) vào mọi lượt, `Prompt tokens processed` của nó lên tới `23151`, cao hơn mức `14901` của `BaselineAgent` (+55.4%). Đây là chi phí nền phải trả khi gắn persistent profile cho các cuộc hội thoại ngắn.
+
+Ngược lại, ở bộ Stress gồm 16 lượt rất dài, `AdvancedAgent` kích hoạt 7 lần compact, giữ lại `keep_messages = 4` tin nhắn gần nhất kèm phần `summary` ngắn. Nhờ đó `Prompt tokens processed` giảm từ `22309` xuống còn `8115` (giảm 63.6%) trong khi vẫn giữ `Cross-session recall = 1.00`.
+
+Kích thước `User.md` tăng thêm `493 bytes` ở Standard và `328 bytes` ở Stress. Nếu lưu theo kiểu nối đuôi (append-only) mà không ghi đè hoặc kiểm soát dung lượng, file hồ sơ sẽ phình dần theo thời gian và làm tăng prompt token ở mọi phiên sau. Bên cạnh đó, cách làm offline hiện tại vẫn có các giới hạn rõ ràng: extraction bằng regex có thể bỏ sót câu diễn đạt lạ hoặc ghi nhầm chi tiết tạm thời thành fact ổn định; summary khi nén nhiều lần sẽ lược bớt chi tiết nhỏ (như các con số lẻ trong bản tin) để giữ fact chính; `estimate_tokens` chỉ ước lượng theo độ dài chuỗi nên khác với hóa đơn API thực tế; `recall_points` so khớp chuỗi con chưa tự bắt được mâu thuẫn ngữ nghĩa (cần đi kèm assertion phủ định), còn `heuristic_quality` chỉ đo độ phủ từ khóa và hình thức câu, chưa đánh giá được chất lượng diễn đạt như một LLM thật.
+
+### Test cá nhân và bằng chứng chạy thật
+
+File `lab/tests/student/test_agents.py` gồm 4 test bắt buộc (`test_user_markdown_read_write_edit`, `test_compact_trigger`, `test_cross_session_recall`, `test_compact_reduces_prompt_load_on_long_thread`) đều dùng `tmp_path` cô lập, cộng thêm 2 test ngoài dataset:
+- `test_off_dataset_correction_and_noise_isolation`: dùng tên, địa danh và nghề hoàn toàn mới (`Trần Minh Huy`, `Cần Thơ` đổi sang `Đà Lạt`, `data analyst` đổi sang `data engineer`, nhiễu `Singapore` và `scrum master`), kiểm tra cả chiều có mặt fact mới, chiều không xuất hiện fact cũ và tách biệt giữa `user_x` với `user_y`.
+- `test_path_traversal_rejected_and_unicode_nfd_recall`: kiểm tra việc từ chối `../escape`, `..\\escape`, `C:/Windows/win.ini` và kiểm tra `recall_points` với chuỗi tiếng Việt mã hóa Unicode NFD.
+
+Kết quả từ các file log chạy thật:
+- `lab/results/pytest-core.txt`: `27 passed in 0.68s`
+- `lab/results/pytest-student.txt`: `6 passed in 0.38s`
+- Chạy gộp toàn bộ (`python lab/tools/test_lab.py -q`): `53 passed in 3.73s`
+- Kiểm tra file khóa (`python lab/tools/check_frozen.py`): `FROZEN OK: 39/39 protected files match.`
+
+### Hai lỗi thực tế đã tìm được và sửa
+
+Lỗi thứ nhất xảy ra ở `conv-03` khi chạy benchmark lần đầu. Ban đầu `_split_clauses` trong `lab/src/memory_store.py` tách chuỗi bằng `\s+(?:chứ|nhưng|còn)\s+`, vô tình cắt đôi cụm `"không còn ở Đà Nẵng"` thành `"không"` và `"ở Đà Nẵng"`. Mệnh đề sau bị mất chữ `"không"` nên hàm trích xuất tưởng là câu khẳng định và ghi đè nơi ở từ `Huế` ngược về `Đà Nẵng`, kéo điểm Standard recall xuống `0.93`. Mình sửa regex tách chữ `"còn"` thành `(?<!không)(?<!chưa)\s+còn\s+` để giữ nguyên cụm phủ định. Sau khi sửa, Standard recall tăng lên `1.00` và 27/27 test autograder đều pass.
+
+Lỗi thứ hai lộ ra ngay khi viết test ngoài dataset `test_cross_session_recall`. Câu `"Hiện tại mình đang sống ở Cần Thơ và làm data engineer."` không trích được `data engineer` vì `_extract_profession` chưa nhận mẫu `và\s+làm`. Mình bổ sung `và\s+làm` vào danh sách pattern của `_extract_profession`; chạy lại `pytest-student.txt` chuyển từ `1 failed, 5 passed` sang `6 passed in 0.38s`.
 
 ## Bonus và tự đánh giá
 
-- **Phần Bonus (B1–B3):** Không thực hiện (`0/10`), tập trung hoàn thiện đầy đủ 100 điểm bắt buộc chạy offline, sạch và tái hiện được.
-- **Tự đánh giá phần bắt buộc (100/100):**
+Mình không làm phần Bonus B1 đến B3 (`0/10`), tập trung hoàn thiện phần bắt buộc chạy offline (100/100).
 
 | Mã | Tiêu chí | Tự chấm | Bằng chứng |
 |---|---|---:|---|
@@ -121,14 +117,12 @@ Kết quả chạy thật từ `python lab/src/benchmark.py` (lưu tại `lab/re
 | C8 | Giao thức benchmark thống nhất | 10/10 | Test `SpyAgent` pass, `TemporaryDirectory` cô lập, 2 lần chạy giống hệt nhau |
 | C9 | Test cá nhân | 5/5 | 4 test cốt lõi + 2 test ngoài dataset trong `lab/tests/student/test_agents.py`, `6 passed` |
 | C10 | Báo cáo và bằng chứng | 10/10 | Báo cáo đầy đủ + 3 file log thật trong `lab/results/` + `FROZEN OK` |
-| | **Tổng bắt buộc** | **100/100** | **Bonus: 0/10** |
-
----
+| | Tổng bắt buộc | 100/100 | Bonus: 0/10 |
 
 ## AI, tài liệu tham khảo và khó khăn
 
-- **Công cụ AI sử dụng:** Trợ lý AI (Antigravity / Gemini) hỗ trợ phân tích yêu cầu đề bài, rà soát cấu trúc regex tách mệnh đề tiếng Việt, viết bộ test cá nhân và kiểm tra lại độ phủ so với rubric. Mọi đoạn mã đều được tự kiểm tra bằng `pytest`, `check_frozen.py`, và chạy thực tế `benchmark.py` hai lần để xác minh kết quả.
-- **Tài liệu tham khảo:** Các tài liệu chính thức trong repo đề (`docs/contracts.md`, `docs/CHECKPOINTS.md`, `docs/RUBRIC.md`, `docs/RULES.md`, `docs/student_guide.md`, `lab/src/vi_text.py`).
-- **Khó khăn và quyết định thiết kế chính:**
-  - Khó khăn lớn nhất là xử lý tiếng Việt có câu đính chính phức hợp (`"giờ ở Huế chứ không còn ở Đà Nẵng"`) và câu nhiễu mà không phụ thuộc từ khóa cứng của dataset. Quyết định lưu `User.md` dưới dạng key-value có cấu trúc theo `PROFILE_FIELDS` kết hợp tách mệnh đề theo ngữ cảnh phủ định giúp loại bỏ hoàn toàn tình trạng rò rỉ fact cũ vào câu trả lời.
-  - Với `summarize_messages`, quyết định ưu tiên giữ các câu mang fact ổn định trước các câu bối cảnh dài giúp vượt qua bài kiểm tra nén lặp nhiều lần mà vẫn cắt giảm mạnh lượng token prompt ở thread dài.
+Mình có dùng trợ lý AI (Antigravity / Gemini) trong quá trình làm bài để phân tích các yêu cầu trong rubric, rà soát regex xử lý câu đính chính tiếng Việt, gợi ý ca test ngoài dataset và biên tập lại câu chữ báo cáo cho gọn hơn. Toàn bộ code và số liệu đều được chạy kiểm chứng trực tiếp trên máy bằng `check_frozen.py`, `pytest` và chạy `benchmark.py` hai lần.
+
+Tài liệu tham khảo sử dụng trực tiếp từ repo đề bài: `docs/contracts.md`, `docs/CHECKPOINTS.md`, `docs/RUBRIC.md`, `docs/RULES.md`, `docs/student_guide.md` và `lab/src/vi_text.py`.
+
+Phần tốn thời gian nhất khi triển khai là xử lý các câu đính chính tiếng Việt có hai vế trái ngược nhau (như `"giờ ở Huế chứ không còn ở Đà Nẵng"`) và lọc nhiễu mà không viết luật cứng theo câu chữ dataset. Việc lưu `User.md` theo dạng key-value bám `PROFILE_FIELDS` kết hợp tách mệnh đề có kiểm tra phủ định giúp ghi đè sạch fact cũ khi người dùng cập nhật thông tin. Với `summarize_messages`, mình chọn giữ ưu tiên các câu chứa fact ổn định trước các câu bối cảnh dài để vừa giữ được thông tin đầu thread sau nhiều lần nén, vừa giảm đáng kể lượng prompt token khi hội thoại kéo dài.
